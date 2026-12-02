@@ -1,0 +1,645 @@
+\documentclass[final]{article}
+\usepackage[numbers,sort&compress]{natbib} % formato de citas
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{neurips}            % estilo de la conferencia NeurIPS
+\usepackage[spanish,es-noshorthands,es-tabla]{babel} % español; "Tabla" en lugar de "Cuadro"
+\usepackage{graphicx}           % para insertar figuras
+\usepackage{amsmath,amssymb}    % más símbolos útiles
+%\usepackage{todonotes}          % notas en el documento
+\usepackage{subcaption}         % subfiguras
+\usepackage[hidelinks]{hyperref}% para los links
+\usepackage[ruled,vlined,lined,linesnumbered,onelanguage]{algorithm2e} % algoritmos
+\usepackage{multirow}           % algunas mejoras para las tablas
+\usepackage{booktabs}
+\usepackage{tikz}
+
+\graphicspath{{figs/}}          % figuras generadas por src/main.m
+
+\tikzset{nodomalla/.style={draw=black, fill=white, line width=0.4pt}}
+
+\newcommand{\malla}[1]{%
+  \pgfmathtruncatemacro{\nr}{#1}
+  % Fondos
+  \fill[blue!12] (0,0) -- (4,0) -- (4,3) -- (0,2) -- cycle;
+  \fill[red!12]  (4,0) -- (6,1) -- (4,3) -- cycle;
+  % Líneas internas (solo si n > 1)
+  \ifnum\nr>1
+    \pgfmathtruncatemacro{\nrm}{\nr-1}
+    \foreach \k in {1,...,\nrm} {
+      % Q4: líneas "verticales" y "horizontales"
+      \draw[thin] ({4*\k/\nr},0) -- ({4*\k/\nr},{2+\k/\nr});
+      \draw[thin] (0,{2*\k/\nr}) -- (4,{3*\k/\nr});
+      % T3: paralelas a los tres lados
+      \draw[thin] ({4+2*\k/\nr},{\k/\nr}) -- (4,{3*\k/\nr});
+      \draw[thin] ({4+2*\k/\nr},{\k/\nr}) -- ({4+2*\k/\nr},{\k/\nr+3*(\nr-\k)/\nr});
+      \draw[thin] (4,{3*\k/\nr}) -- ({4+2*(\nr-\k)/\nr},{(\nr-\k)/\nr+3*\k/\nr});
+    }
+  \fi
+  % Borde compartido (fino) y contorno (grueso)
+  \draw[thin] (4,0) -- (4,3);
+  \draw[ultra thick, line join=round]
+    (0,0) -- (4,0) -- (6,1) -- (4,3) -- (0,2) -- cycle;
+  % Nodos del Q4
+  \foreach \i in {0,...,\nr}
+    \foreach \j in {0,...,\nr}
+      \draw[nodomalla] ({4*\i/\nr},{(\j/\nr)*(2+\i/\nr)}) circle (2pt);
+  % Nodos del T3 (sin repetir los de la arista 2-3)
+  \foreach \i in {1,...,\nr} {
+    \pgfmathtruncatemacro{\mr}{\nr-\i}
+    \foreach \j in {0,...,\mr}
+      \draw[nodomalla] ({4+2*\i/\nr},{\i/\nr+3*\j/\nr}) circle (2pt);
+  }
+}
+
+\title{Coloquio 3: FEM 2D-Elementos Isoparamétricos}
+\author{Lucas Saurin \\
+        Facultad de Ingeniería y Ciencias Hídricas,
+        Universidad Nacional del Litoral \\
+        Mecánica Computacional}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Se resuelve, mediante el Método de los Elementos Finitos con el método de Galerkin, un problema de conducción de calor con reacción y fuente en un dominio plano discretizado con un elemento cuadrilátero (Q4) y un elemento triangular (T3), bajo condiciones de contorno de tipo Dirichlet, Neumann y Robin. Se plantea la forma débil, se calculan a mano las matrices y vectores elementales con elementos isoparamétricos y cuadratura de Gauss, y se resuelve el sistema de la malla gruesa. Luego se programa el método en Octave, se verifica que reproduce exactamente el cálculo manual y se estudia el efecto del refinamiento de la malla sobre la solución en dos puntos interiores y sobre la integral de $\phi$ en el dominio. Se observa una convergencia cercana a $O(h^2)$, levemente degradada por una singularidad en el vértice 1 originada por datos de contorno incompatibles.
+\end{abstract}
+
+%==========================================================
+\section{Problema}
+
+\subsection{Modelo matemático}
+
+Se busca el campo $\phi(x,y)$ que satisface, en el dominio $\Omega$, la siguiente ecuación diferencial:
+\begin{equation}
+-\nabla\cdot(\kappa\nabla\phi) + c\,\phi = Q \quad \text{en } \Omega,
+\label{eq:edp}
+\end{equation}
+con conductividad $\kappa$, coeficiente de reacción $c$ y fuente volumétrica $Q$ constantes:
+\begin{equation}
+\kappa = 1,\quad c=0.25,\quad Q=2.
+\end{equation}
+
+\subsection{Geometría}
+
+El dominio es el polígono de vértices (coordenadas en las unidades del problema)
+$$
+1\,(0,0),\quad 2\,(4,0),\quad 3\,(4,3),\quad 4\,(0,2),\quad 5\,(6,1).
+$$
+
+La discretización gruesa (``Malla 1'') consta de dos elementos:
+\begin{itemize}
+    \item un \textbf{cuadrilátero} Q4 con nodos (1,2,3,4),
+    \item un \textbf{triángulo} T3 con nodos (2,5,3),
+\end{itemize}
+que comparten el lado 2-3 (ver Figura~\ref{fig:malla1}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.3,
+    nodo/.style={circle, draw, fill=white, inner sep=1.2pt, font=\scriptsize\bfseries},
+    cc/.style={font=\scriptsize, inner sep=2pt}]
+
+  % --- Cuadrícula de fondo ---
+  \draw[gray!25, very thin] (0,0) grid (6.5,3.5);
+
+  % --- Ejes cartesianos ---
+  \draw[->, thick] (-0.4,0) -- (7,0)   node[right] {$x$};
+  \draw[->, thick] (0,-0.4) -- (0,3.8) node[above] {$y$};
+  \foreach \x in {1,...,6}
+    \draw (\x,0.06) -- (\x,-0.06) node[below] {\small $\x$};
+  \foreach \y in {1,2,3}
+    \draw (0.06,\y) -- (-0.06,\y) node[left] {\small $\y$};
+  \node[below left] at (0,0) {\small $0$};
+
+  % --- Coordenadas de los nodos ---
+  \coordinate (n1) at (0,0);
+  \coordinate (n2) at (4,0);
+  \coordinate (n3) at (4,3);
+  \coordinate (n4) at (0,2);
+  \coordinate (n5) at (6,1);
+
+  % --- Elementos ---
+  \fill[blue!12] (n1) -- (n2) -- (n3) -- (n4) -- cycle;   % Q4 (1,2,3,4)
+  \fill[red!12]  (n2) -- (n5) -- (n3) -- cycle;           % T3 (2,5,3)
+  \draw[thin] (n2) -- (n3);                               % lado común
+
+  % --- Contorno coloreado según el tipo de condición ---
+  \draw[ultra thick, red!75!black, line cap=round]  (n1) -- (n2) -- (n5);  % Dirichlet
+  \draw[ultra thick, green!45!black, line cap=round] (n5) -- (n3);         % Robin
+  \draw[ultra thick, blue!80!black, line cap=round]  (n3) -- (n4);         % Neumann
+  \draw[ultra thick, blue!80!black, dashed]          (n4) -- (n1);         % Neumann homog.
+
+  \node[cc, red!75!black, above]               at (2,0.02) {Dirichlet: $\phi=20-2.5x$};
+  \node[cc, red!75!black, rotate=26.57, below] at (5,0.5)  {Dirichlet: $\phi=5x-10$};
+  \node[cc, green!45!black, rotate=-45, above] at (5,2)    {Robin: $h=2,\ \phi_\infty=5$};
+  \node[cc, blue!80!black, rotate=14.04, above] at (2,2.5) {Neumann: $\hat q=2$};
+  \node[cc, blue!80!black, rotate=90, below]   at (0,1)    {$\partial\phi/\partial n=0$};
+
+  % Etiquetas de elementos
+  \node at (2.4,1.6)   {\textbf{Q4}};
+  \node at (4.45,1.95) {\textbf{T3}};
+
+  % Puntos de evaluación
+  \fill (1.5,1) circle (1.4pt) node[right, font=\scriptsize] {$P_{Q4}$};
+  \fill (14/3,4/3) circle (1.4pt) node[right, font=\scriptsize] {$P_{T3}$};
+
+  % --- Nodos numerados ---
+  \foreach \n/\pos in {1/above right, 2/above left, 3/above,
+                       4/above right, 5/right} {
+    \fill (n\n) circle (2.2pt);
+    \node[nodo, \pos=3pt] at (n\n) {\n};
+  }
+\end{tikzpicture}
+\caption{Dominio, nodos, elementos de la Malla 1 y tipo de condición de contorno en cada lado (rojo: Dirichlet; azul: Neumann, a trazos la homogénea; verde: Robin). Se marcan los puntos de evaluación $P_{Q4}$ y $P_{T3}$.}
+\label{fig:malla1}
+\end{figure}
+
+\subsection{Condiciones de contorno}
+
+En todos los casos $n$ es la normal exterior al contorno (Tabla~\ref{tab:cuadro1}).
+
+\begin{table}[htbp]
+    \centering
+    \begin{tabular}{ccl}
+        \toprule
+        Lado & Tipo & Condición\\
+        \midrule
+        1-4 & Neumann homogénea (adiabático) & $\dfrac{\partial\phi}{\partial n} = 0$\\[6pt]
+        1-2 & Dirichlet & $\phi = 20 - 2.5x$\\[2pt]
+        2-5 & Dirichlet & $\phi = 5x - 10$\\[2pt]
+        4-3 & Neumann (flujo prescripto) & $-\kappa \dfrac{\partial \phi}{\partial n} = \hat{q} = 2$\\[6pt]
+        3-5 & Mixta (Robin, convección) & $-\kappa \dfrac{\partial\phi}{\partial n} = h(\phi - \phi_{\infty}), \quad h=2,\ \phi_{\infty} = 5$\\
+        \bottomrule
+    \end{tabular}
+    \caption{Condiciones de contorno.}
+    \label{tab:cuadro1}
+\end{table}
+
+\subsection{Variante de cálculo}
+
+Se calculará el valor de la variable $\phi$, junto con las coordenadas naturales $(\xi, \eta)$ y $(r,s)$, en los puntos $P_{Q4} = (1.50;\ 1.00)$ (en el Q4) y $P_{T3} = (14/3;\ 4/3)$ (en el T3). Los resultados se resumen en la Tabla~\ref{tab:variante}.
+
+%==========================================================
+\section{Resolución}
+
+\subsection*{Parte A. Formulación}
+
+\subsubsection*{A1. Residuos Ponderados y debilitación}
+
+Se divide el contorno en $\Gamma = \Gamma_\phi \cup \Gamma_q \cup \Gamma_h$, con
+$\Gamma_\phi = \overline{12}\cup\overline{25}$ (Dirichlet), $\Gamma_q = \overline{14}\cup\overline{43}$ (Neumann, con $\hat q = 0$ en 1-4 y $\hat q = 2$ en 4-3) y $\Gamma_h = \overline{35}$ (Robin). Se busca una aproximación $\hat\phi$ que satisfaga exactamente la condición de Dirichlet, $\hat\phi = \bar\phi$ en $\Gamma_\phi$, y se pide que los residuos en el dominio y en las fronteras naturales sean nulos en forma ponderada:
+\begin{multline}
+\int_\Omega W\left[-\nabla\cdot(\kappa\nabla\hat\phi) + c\hat\phi - Q\right]d\Omega
++ \int_{\Gamma_q} \overline{W}\left[\kappa\frac{\partial\hat\phi}{\partial n} + \hat q\right]d\Gamma \\
++ \int_{\Gamma_h} \overline{W}\left[\kappa\frac{\partial\hat\phi}{\partial n} + h(\hat\phi-\phi_\infty)\right]d\Gamma = 0 .
+\label{eq:mrp}
+\end{multline}
+El primer término exige derivadas segundas de $\hat\phi$. Integrando por partes (teorema de Green),
+\begin{equation}
+-\int_\Omega W\,\nabla\cdot(\kappa\nabla\hat\phi)\,d\Omega = \int_\Omega \kappa\nabla W\cdot\nabla\hat\phi\,d\Omega - \oint_\Gamma W\kappa\frac{\partial\hat\phi}{\partial n}\,d\Gamma .
+\label{eq:green}
+\end{equation}
+Reemplazando (\ref{eq:green}) en (\ref{eq:mrp}) y separando la integral de contorno en sus tres partes, $\oint_\Gamma = \int_{\Gamma_\phi}+\int_{\Gamma_q}+\int_{\Gamma_h}$, se agrupan los términos que contienen el flujo $\kappa\,\partial\hat\phi/\partial n$:
+\begin{multline}
+\int_\Omega\left(\kappa\nabla W\cdot\nabla\hat\phi + cW\hat\phi - WQ\right)d\Omega
+\;-\; \int_{\Gamma_\phi} W\kappa\frac{\partial\hat\phi}{\partial n}\,d\Gamma \\
++ \int_{\Gamma_q} \left(\overline{W}-W\right)\kappa\frac{\partial\hat\phi}{\partial n}\,d\Gamma
++ \int_{\Gamma_h} \left(\overline{W}-W\right)\kappa\frac{\partial\hat\phi}{\partial n}\,d\Gamma \\
++ \int_{\Gamma_q} \overline{W}\hat q\,d\Gamma + \int_{\Gamma_h} \overline{W}h(\hat\phi-\phi_\infty)\,d\Gamma = 0 .
+\label{eq:agrupada}
+\end{multline}
+El flujo $\kappa\,\partial\hat\phi/\partial n$ no se conoce en el contorno, por lo que conviene eliminarlo eligiendo los pesos:
+\begin{itemize}
+    \item $W = 0$ en $\Gamma_\phi$: se anula el término sobre la frontera Dirichlet, donde el flujo es la incógnita (la ``reacción'').
+    \item $\overline{W} = W$ en $\Gamma_q$ y $\Gamma_h$: se anulan los factores $(\overline{W}-W)$, es decir, el flujo que aparece al integrar por partes se cancela con el del residuo de frontera.
+\end{itemize}
+(En la teoría~\citep{apunte} se elige $\overline{W} = -W$ porque allí el residuo en el dominio se escribe con el signo opuesto, $\nabla\cdot(\kappa\nabla\hat\phi) - c\hat\phi + Q$; ambas elecciones conducen a la misma forma débil.) Los términos con $\hat q$ y $\phi_\infty$ pasan al miembro derecho y se obtiene la \textbf{forma débil}: hallar $\hat\phi\in\mathcal{S}$ tal que
+\begin{equation}
+\boxed{\begin{aligned}
+&\int_\Omega\left(\kappa\nabla W\cdot\nabla\hat\phi + c\,W\hat\phi\right)d\Omega + \int_{\Gamma_h} h\,W\hat\phi\,d\Gamma \\
+&\qquad= \int_\Omega W Q\,d\Omega - \int_{\Gamma_q} W\hat q\,d\Gamma + \int_{\Gamma_h} h\,\phi_\infty W\,d\Gamma
+\qquad \forall\, W\in\mathcal{V}
+\end{aligned}}
+\label{eq:debil}
+\end{equation}
+con los espacios de funciones de prueba y de peso
+\begin{equation}
+\mathcal{S} = \left\{\hat\phi\in H^1(\Omega):\ \hat\phi=\bar\phi \text{ en } \Gamma_\phi\right\},\qquad
+\mathcal{V} = \left\{W\in H^1(\Omega):\ W=0 \text{ en } \Gamma_\phi\right\}.
+\end{equation}
+La debilitación reduce la exigencia de continuidad: basta con funciones de cuadrado integrable con derivadas primeras de cuadrado integrable ($H^1$), lo que admite funciones de forma $C^0$ por tramos.
+
+Cada condición de contorno se incorpora de distinta manera:
+\begin{itemize}
+    \item \textbf{Dirichlet} (esencial): no aparece en (\ref{eq:debil}); se impone en el espacio de prueba ($\hat\phi=\bar\phi$) y anulando el peso ($W=0$). En el sistema discreto se fijan los valores nodales correspondientes.
+    \item \textbf{Neumann} (natural): aparece sólo en el miembro derecho a través de $-\int_{\Gamma_q} W\hat q\,d\Gamma$. La condición homogénea del lado 1-4 no aporta nada: se satisface ``sola'' en forma débil.
+    \item \textbf{Robin} (natural, mixta): como depende de la incógnita, aporta a la matriz ($\int_{\Gamma_h} hW\hat\phi\,d\Gamma$) y al vector ($\int_{\Gamma_h} h\phi_\infty W\,d\Gamma$).
+\end{itemize}
+
+\subsubsection*{A2. Discretización con Galerkin}
+
+Se aproxima $\hat\phi = \sum_j N_j\phi_j$ y, según Galerkin, se toman como pesos las mismas funciones de forma, $W = N_i$ (en los nodos libres). Reemplazando en (\ref{eq:debil}) resulta el sistema $\mathbf{K}\boldsymbol{\phi} = \mathbf{F}$, que se ensambla a partir de las contribuciones de cada elemento:
+\begin{align}
+K^e_{ij} &= \underbrace{\int_{\Omega^e} \kappa\nabla N_i\cdot\nabla N_j\,d\Omega}_{K^e_{D}} + \underbrace{\int_{\Omega^e} c\,N_iN_j\,d\Omega}_{C^e} + \underbrace{\int_{\Gamma^e_h} h\,N_iN_j\,d\Gamma}_{H^e}, \label{eq:Ke}\\
+F^e_i &= \underbrace{\int_{\Omega^e} Q\,N_i\,d\Omega}_{F^e_Q} - \underbrace{\int_{\Gamma^e_q} N_i\,\hat q\,d\Gamma}_{F^e_q} + \underbrace{\int_{\Gamma^e_h} h\,\phi_\infty N_i\,d\Gamma}_{F^e_h}. \label{eq:Fe}
+\end{align}
+Los términos $H^e$ y $F^e_h$ son las contribuciones del contorno de Robin. Sobre un lado recto de longitud $L$ con interpolación lineal ($N_a = (1-t)/2$, $N_b=(1+t)/2$, $d\Gamma = \tfrac{L}{2}dt$), con $h$, $\phi_\infty$ y $\hat q$ constantes:
+\begin{equation}
+H^e = \frac{hL}{6}\begin{bmatrix}2&1\\1&2\end{bmatrix},\qquad
+F^e_h = \frac{h\phi_\infty L}{2}\begin{bmatrix}1\\1\end{bmatrix},\qquad
+F^e_q = \frac{\hat q L}{2}\begin{bmatrix}1\\1\end{bmatrix}.
+\label{eq:bordes}
+\end{equation}
+
+%==========================================================
+\subsection*{Parte B. Cálculo manual con la malla gruesa}
+
+\subsubsection*{B1. Desarrollo de Q4}
+
+\paragraph{Funciones de forma.} En el cuadrado maestro $(\xi,\eta)\in[-1,1]^2$, con los nodos locales 1, 2, 3, 4 en $(-1,-1)$, $(1,-1)$, $(1,1)$, $(-1,1)$:
+\begin{equation}
+N_1 = \tfrac14(1-\xi)(1-\eta),\quad N_2 = \tfrac14(1+\xi)(1-\eta),\quad N_3 = \tfrac14(1+\xi)(1+\eta),\quad N_4 = \tfrac14(1-\xi)(1+\eta).
+\end{equation}
+
+\paragraph{Mapeo isoparamétrico.} Con las mismas funciones se interpola la geometría, $x = \sum N_ix_i$, $y=\sum N_iy_i$, con los nodos 1 $(0,0)$, 2 $(4,0)$, 3 $(4,3)$, 4 $(0,2)$:
+\begin{equation}
+x(\xi,\eta) = 2(1+\xi),\qquad y(\xi,\eta) = \frac{(1+\eta)(5+\xi)}{4}.
+\end{equation}
+
+\paragraph{Jacobiano.}
+\begin{equation}
+\mathbf{J} = \begin{bmatrix}\dfrac{\partial x}{\partial\xi} & \dfrac{\partial y}{\partial\xi}\\[8pt] \dfrac{\partial x}{\partial\eta} & \dfrac{\partial y}{\partial\eta}\end{bmatrix}
+= \begin{bmatrix} 2 & \dfrac{1+\eta}{4}\\[8pt] 0 & \dfrac{5+\xi}{4}\end{bmatrix},
+\qquad |\mathbf{J}| = \frac{5+\xi}{2},
+\end{equation}
+\begin{equation}
+\mathbf{J}^{-1} = \begin{bmatrix} \dfrac12 & -\dfrac{1+\eta}{2(5+\xi)}\\[8pt] 0 & \dfrac{4}{5+\xi}\end{bmatrix}.
+\end{equation}
+El jacobiano \textbf{no es constante}: el elemento es un trapecio (no un paralelogramo), y $|\mathbf{J}|$ varía linealmente entre 2 (lado 1-4) y 3 (lado 2-3). Como verificación, $\int_{-1}^1\int_{-1}^1 |\mathbf{J}|\,d\xi\,d\eta = 10$, que es el área del trapecio. Las derivadas cartesianas se obtienen como
+\begin{equation}
+\mathbf{B} = \begin{bmatrix}\partial N_i/\partial x\\ \partial N_i/\partial y\end{bmatrix} = \mathbf{J}^{-1}\begin{bmatrix}\partial N_i/\partial \xi\\ \partial N_i/\partial \eta\end{bmatrix}
+= \frac{1}{5+\xi}\begin{bmatrix}
+\frac{3\eta-\xi-2}{4} & \frac{\xi-2\eta+3}{4} & \frac{1+\eta}{2} & -\frac{3(1+\eta)}{4}\\[4pt]
+\xi-1 & -(1+\xi) & 1+\xi & 1-\xi
+\end{bmatrix}.
+\end{equation}
+
+\paragraph{Orden de cuadratura.} Se usa Gauss-Legendre $2\times2$ (puntos $\xi_g,\eta_g = \pm1/\sqrt3$, pesos unitarios), que integra exactamente polinomios de grado $\le 3$ en cada variable:
+\begin{itemize}
+    \item $C^Q$: el integrando $c\,N_iN_j|\mathbf{J}|$ es de grado 3 en $\xi$ y 2 en $\eta$ $\Rightarrow$ \textbf{exacta}.
+    \item $F^Q$: $Q\,N_i|\mathbf{J}|$ es de grado 2 en $\xi$ y 1 en $\eta$ $\Rightarrow$ \textbf{exacta}.
+    \item $K^Q_D$: el integrando $\kappa\,\mathbf{B}^T\mathbf{B}|\mathbf{J}|$ es \textbf{racional} (aparece $1/(5+\xi)$), por ejemplo
+    $\left(\kappa\mathbf{B}^T\mathbf{B}|\mathbf{J}|\right)_{11} = \frac{17\xi^2-6\xi\eta+9\eta^2-28\xi-12\eta+20}{32(5+\xi)}$,
+    por lo que ninguna regla de Gauss es exacta. La regla $2\times2$ es la integración ``completa'' del Q4: es exacta si el elemento es un paralelogramo, evita los modos espurios (\emph{hourglass}) que produce la regla de 1 punto y su error no degrada el orden de convergencia. En este elemento la diferencia con la integral exacta (que contiene logaritmos, p.ej. $K_{D,11}^{\text{exacta}} = \frac{147}{4}\ln\frac32 - \frac{113}{8} = 0.775843$ frente a $0.773649$ con $2\times2$) es a lo sumo $2.2\times10^{-3}$ por coeficiente; con $3\times3$ baja a $2.3\times10^{-5}$.
+\end{itemize}
+Como los puntos de Gauss aparecen en pares $\pm1/\sqrt3$, al sumar se cancelan los términos impares en $\sqrt3$ y los resultados son fracciones exactas. Por ejemplo,
+\begin{equation*}
+K^Q_{D,11} = \underbrace{\left(\tfrac{55}{296}+\tfrac{85\sqrt3}{888}\right)}_{(-,-)} + \underbrace{\left(\tfrac{119}{592}-\tfrac{83\sqrt3}{1776}\right)}_{(+,-)} + \underbrace{\left(\tfrac{55}{296}-\tfrac{85\sqrt3}{888}\right)}_{(+,+)} + \underbrace{\left(\tfrac{119}{592}+\tfrac{83\sqrt3}{1776}\right)}_{(-,+)} = \frac{229}{296}.
+\end{equation*}
+
+\paragraph{Matrices y vector del Q4.} Procediendo igual con todos los coeficientes:
+\begin{equation}
+K^Q_D = \frac{1}{296}\begin{bmatrix}
+ 229 &   20 &  -94 & -155\\
+  20 &  221 & -110 & -131\\
+ -94 & -110 &  184 &   20\\
+-155 & -131 &   20 &  266
+\end{bmatrix},\qquad
+C^Q = \frac{c}{18}\begin{bmatrix}
+18 & 10 &  5 &  9\\
+10 & 22 & 11 &  5\\
+ 5 & 11 & 22 & 10\\
+ 9 &  5 & 10 & 18
+\end{bmatrix},
+\end{equation}
+\begin{align}
+K^Q = K^Q_D + C^Q &= \frac{1}{2664}\begin{bmatrix}
+ 2727 &  550 & -661 & -1062\\
+  550 & 2803 & -583 &  -994\\
+ -661 & -583 & 2470 &   550\\
+-1062 & -994 &  550 &  3060
+\end{bmatrix} \nonumber\\
+&\approx\begin{bmatrix}
+ 1.023649 &  0.206456 & -0.248123 & -0.398649\\
+ 0.206456 &  1.052177 & -0.218844 & -0.373123\\
+-0.248123 & -0.218844 &  0.927177 &  0.206456\\
+-0.398649 & -0.373123 &  0.206456 &  1.148649
+\end{bmatrix},
+\end{align}
+\begin{equation}
+F^Q = Q\int_{-1}^{1}\!\!\int_{-1}^{1} \mathbf{N}\,|\mathbf{J}|\,d\xi\,d\eta = \begin{bmatrix}\tfrac{14}{3} & \tfrac{16}{3} & \tfrac{16}{3} & \tfrac{14}{3}\end{bmatrix}^T .
+\end{equation}
+Controles: las filas de $K^Q_D$ suman cero (un campo constante no genera flujo), la suma de los coeficientes de $C^Q/c$ es el área (10) y $\sum F^Q_i = Q\cdot A = 20$. Nótese que, por no ser constante el jacobiano, $F^Q$ \emph{no} es el reparto uniforme $QA/4 = 5$: los nodos 2 y 3, del lado más largo, reciben más fuente.
+
+\subsubsection*{B2. Desarrollo de T3}
+
+Con coordenadas naturales $(r,s)$ en el triángulo maestro y los nodos locales $(2,5,3)$:
+\begin{equation}
+N_1 = 1-r-s,\quad N_2 = r,\quad N_3 = s;\qquad x = 4+2r,\quad y = r+3s.
+\end{equation}
+\begin{equation}
+\mathbf{J} = \begin{bmatrix}\partial x/\partial r & \partial y/\partial r\\ \partial x/\partial s & \partial y/\partial s\end{bmatrix} = \begin{bmatrix}2&1\\0&3\end{bmatrix},\qquad |\mathbf{J}| = 6 = 2A\ \ (A=3),
+\end{equation}
+\begin{equation}
+\mathbf{B} = \mathbf{J}^{-1}\begin{bmatrix}-1&1&0\\-1&0&1\end{bmatrix} = \begin{bmatrix}-\frac13 & \frac12 & -\frac16\\[2pt] -\frac13 & 0 & \frac13\end{bmatrix}.
+\end{equation}
+El jacobiano es constante (mapeo afín), por lo que $\mathbf{B}$ es constante y las integrales son exactas: $K_D$ con un punto, $C$ (integrando cuadrático) con la regla de 3 puntos medios, y $F_Q$ (lineal) en forma cerrada:
+\begin{equation}
+K^T_D = \kappa\,\mathbf{B}^T\mathbf{B}\,A = \frac{1}{12}\begin{bmatrix}8&-6&-2\\-6&9&-3\\-2&-3&5\end{bmatrix},\qquad
+C^T = \frac{cA}{12}\begin{bmatrix}2&1&1\\1&2&1\\1&1&2\end{bmatrix} = \frac{1}{16}\begin{bmatrix}2&1&1\\1&2&1\\1&1&2\end{bmatrix},
+\end{equation}
+\begin{equation}
+K^T = K^T_D + C^T = \frac{1}{48}\begin{bmatrix}38&-21&-5\\-21&42&-9\\-5&-9&26\end{bmatrix},\qquad
+F^T = \frac{QA}{3}\begin{bmatrix}1\\1\\1\end{bmatrix} = \begin{bmatrix}2\\2\\2\end{bmatrix},
+\end{equation}
+en el orden local de nodos $(2,5,3)$.
+
+\subsubsection*{B3. Cálculo de contribuciones de los lados Neumann (4-3) y Robin (3-5)}
+
+Aplicando (\ref{eq:bordes}):
+\begin{itemize}
+    \item \textbf{Neumann 4-3}: $L_{43} = \sqrt{4^2+1^2} = \sqrt{17}$, $\hat q=2$:
+    \begin{equation}
+    -F_q = -\frac{\hat qL_{43}}{2}\begin{bmatrix}1\\1\end{bmatrix} = \begin{bmatrix}-\sqrt{17}\\-\sqrt{17}\end{bmatrix}\approx\begin{bmatrix}-4.123106\\-4.123106\end{bmatrix}\quad(\text{nodos } 4, 3).
+    \end{equation}
+    El lado 1-4 ($\hat q = 0$) no aporta.
+    \item \textbf{Robin 3-5}: $L_{35} = \sqrt{2^2+2^2} = 2\sqrt2$, $h=2$, $\phi_\infty=5$:
+    \begin{equation}
+    H = \frac{2\sqrt2}{3}\begin{bmatrix}2&1\\1&2\end{bmatrix}\approx\begin{bmatrix}1.885618&0.942809\\0.942809&1.885618\end{bmatrix},
+    \end{equation}
+    \begin{equation}
+    F_h = 10\sqrt2\begin{bmatrix}1\\1\end{bmatrix}\approx\begin{bmatrix}14.142136\\14.142136\end{bmatrix}\quad(\text{nodos } 3, 5).
+    \end{equation}
+\end{itemize}
+
+\subsubsection*{B4. Ensamble del sistema global y resolución}
+
+Se suman las contribuciones en las posiciones globales: el Q4 en $(1,2,3,4)$, el T3 en $(2,5,3)$, el lado Neumann en $(4,3)$ y el Robin en $(3,5)$. El sistema completo (antes de imponer Dirichlet) resulta
+\begin{equation}
+\mathbf{K}\approx\begin{bmatrix}
+ 1.023649 &  0.206456 & -0.248123 & -0.398649 &  0\\
+ 0.206456 &  1.843844 & -0.323011 & -0.373123 & -0.4375\\
+-0.248123 & -0.323011 &  3.354462 &  0.206456 &  0.755309\\
+-0.398649 & -0.373123 &  0.206456 &  1.148649 &  0\\
+ 0        & -0.4375   &  0.755309 &  0        &  2.760618
+\end{bmatrix},\quad
+\mathbf{F}\approx\begin{bmatrix}4.666667\\ 7.333333\\ 17.352364\\ 0.543561\\ 16.142136\end{bmatrix}.
+\end{equation}
+
+\paragraph{Condiciones de Dirichlet.} Los nodos 1, 2 y 5 están sobre $\Gamma_\phi$:
+$\phi_1 = 20-2.5\cdot0 = 20$, $\phi_2 = 20 - 2.5\cdot 4 = 5\cdot4-10 = 10$ (ambas expresiones coinciden en el vértice 2) y $\phi_5 = 5\cdot 6 - 10 = 20$.
+Los grados de libertad \textbf{libres} son $\phi_3$ y $\phi_4$. Particionando $\mathbf{K}$ en libres ($L$) y prescriptos ($D$), $\mathbf{K}_{LL}\boldsymbol\phi_L = \mathbf{F}_L - \mathbf{K}_{LD}\boldsymbol\phi_D$, con los coeficientes exactos
+\begin{align*}
+K_{33} &= \tfrac{1235}{1332} + \tfrac{13}{24} + \tfrac{4\sqrt2}{3} = \tfrac{3913}{2664}+\tfrac{4\sqrt2}{3}, &
+K_{34} &= \tfrac{275}{1332}, &
+K_{44} &= \tfrac{85}{74},\\
+K_{31} &= -\tfrac{661}{2664}, & K_{32} &= -\tfrac{583}{2664}-\tfrac{5}{48} = -\tfrac{1721}{5328}, & K_{35} &= -\tfrac{3}{16}+\tfrac{2\sqrt2}{3},\\
+K_{41} &= -\tfrac{59}{148}, & K_{42} &= -\tfrac{497}{1332}, & K_{45} &= 0,\\
+F_3 &= \tfrac{16}{3}+2-\sqrt{17}+10\sqrt2, & F_4 &= \tfrac{14}{3}-\sqrt{17}. & &
+\end{align*}
+Resulta el sistema reducido
+\begin{equation}
+\begin{bmatrix}\tfrac{3913}{2664}+\tfrac{4\sqrt2}{3} & \tfrac{275}{1332}\\[3pt] \tfrac{275}{1332} & \tfrac{85}{74}\end{bmatrix}
+\begin{bmatrix}\phi_3\\\phi_4\end{bmatrix}
+=\begin{bmatrix}\tfrac{17117}{888}-\tfrac{10\sqrt2}{3}-\sqrt{17}\\[3pt] \tfrac{10903}{666}-\sqrt{17}\end{bmatrix},
+\end{equation}
+es decir,
+\begin{equation}
+\begin{bmatrix}3.354462 & 0.206456\\ 0.206456 & 1.148649\end{bmatrix}
+\begin{bmatrix}\phi_3\\\phi_4\end{bmatrix}
+=\begin{bmatrix}10.438750\\ 12.247765\end{bmatrix}.
+\end{equation}
+Por Cramer, con $\det\mathbf{K}_{LL} = 3.853098 - 0.042624 = 3.810474$:
+\begin{gather}
+\phi_3 = \frac{10.438750\cdot1.148649 - 0.206456\cdot12.247765}{3.810474} = \mathbf{2.483110},\\
+\phi_4 = \frac{3.354462\cdot12.247765 - 0.206456\cdot10.438750}{3.810474} = \mathbf{10.216450}.
+\end{gather}
+
+\begin{table}[htbp]
+\centering
+\input{tablas/malla1.tex}
+\caption{Valores nodales de la Malla 1: cálculo manual (B4) y programa (C1).}
+\label{tab:malla1}
+\end{table}
+
+\paragraph{Verificación: reacciones y balance de calor.} Con el sistema completo, $\mathbf{R} = \mathbf{K}\boldsymbol\phi - \mathbf{F}$ es nulo en los nodos libres y, en los nodos Dirichlet, es el calor que entra al dominio: $R_1 = 13.1820$, $R_2 = 1.8702$, $R_5 = 36.5707$ (total 51.6229). El balance global se cumple:
+\begin{equation*}
+\underbrace{26}_{\int_\Omega Q\,d\Omega} + \underbrace{51.6229}_{\text{entra (Dirichlet)}} = \underbrace{34.0691}_{c\int_\Omega\phi\,d\Omega} + \underbrace{8.2462}_{\text{sale (Neumann)}} + \underbrace{35.3076}_{\text{sale (Robin)}} = 77.6229 .
+\end{equation*}
+
+\subsubsection*{B5. Cálculo de valores en puntos particulares}
+
+\paragraph{Punto $P_{Q4} = (1.5,\,1)$.} Hay que invertir el mapeo isoparamétrico. Como $x$ sólo depende de $\xi$:
+\begin{equation}
+\xi = \frac{x}{2}-1 = -\frac14,\qquad \eta = \frac{4y}{5+\xi}-1 = \frac{4}{19/4}-1 = -\frac{3}{19}\approx-0.157895 .
+\end{equation}
+El mismo resultado da el método de Hua presentado en la teoría~\citep{apunte,hua}: los coeficientes son $a_1 = 0$, $a_2=1$, $b_1=8$, $b_2=1$, $c_1=0$, $c_2=5$, $d_1 = 4x_p-\sum x_i = -2$, $d_2 = 4y_p-\sum y_i = -1$, y para $a_1 = c_1 = 0$: $\xi = d_1/b_1 = -1/4$, $\eta = (b_1d_2-b_2d_1)/(a_2d_1+b_1c_2) = -6/38 = -3/19$. Las funciones de forma valen
+\begin{equation}
+\mathbf{N}(P_{Q4}) = \begin{bmatrix}\tfrac{55}{152} & \tfrac{33}{152} & \tfrac{3}{19} & \tfrac{5}{19}\end{bmatrix}\quad(\textstyle\sum = 1),
+\end{equation}
+\begin{equation}
+\phi(P_{Q4}) = \tfrac{55}{152}\cdot20 + \tfrac{33}{152}\cdot10 + \tfrac{3}{19}\phi_3 + \tfrac{5}{19}\phi_4 = \tfrac{715}{76} + 0.392070 + 2.688539 = \mathbf{12.488504}.
+\end{equation}
+
+\paragraph{Punto $P_{T3} = (14/3,\,4/3)$.} Del mapeo afín, $r = (x-4)/2 = 1/3$ y $s = (y-r)/3 = 1/3$: es el baricentro del T3. Entonces $N_1=N_2=N_3=\tfrac13$ y
+\begin{equation}
+\phi(P_{T3}) = \frac{\phi_2+\phi_5+\phi_3}{3} = \frac{10+20+2.483110}{3} = \mathbf{10.827703}.
+\end{equation}
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{lccl}
+\toprule
+ & Punto $P_{Q4}$ (en Q4) & Punto $P_{T3}$ (en T3) & Otros datos \\
+\midrule
+Valor $\phi$ & 12.488504 & 10.827703 & $\phi_3 = 2.483110$ \\
+Coord. naturales & $(\xi,\eta) = \left(-\tfrac14,\ -\tfrac{3}{19}\right)$ & $(r,s) = \left(\tfrac13,\ \tfrac13\right)$ & $\phi_4 = 10.216450$ \\
+ & $= (-0.25,\ -0.157895)$ & & $\int_\Omega\phi\,d\Omega = 136.2765$ \\
+\bottomrule
+\end{tabular}
+\caption{Variante de cálculo: resultados con la Malla 1.}
+\label{tab:variante}
+\end{table}
+
+%==========================================================
+\subsection*{Parte C. Programación y refinamiento}
+
+\subsubsection*{C1. Programación y reproducción de resultados de B}
+
+El código está en la carpeta \texttt{src/}; el archivo principal es \texttt{main.m}, que reproduce todas las tablas y figuras de esta sección (se ejecuta desde \texttt{src/} con el comando \texttt{main}). Se basa en las funciones \texttt{fem2d\_heat*} de la práctica, con estas modificaciones:
+\begin{itemize}
+    \item \texttt{fem2d\_heat\_genF}: la versión original repartía la fuente como $QA/n_{nod}$, lo que es exacto en triángulos pero no en un Q4 con jacobiano variable (daría $F^Q = [5,5,5,5]$ en lugar de $[\tfrac{14}{3},\tfrac{16}{3},\tfrac{16}{3},\tfrac{14}{3}]$). Ahora integra con Gauss $2\times2$.
+    \item \texttt{fem2d\_heat}: devuelve además $\mathbf{K}$ y $\mathbf{F}$ antes de imponer Dirichlet, para calcular reacciones y balances.
+    \item Se agregaron funciones para generar la malla refinada, armar las condiciones de contorno por lado, evaluar $\phi$ en un punto cualquiera, integrar $\phi$ en el dominio y verificar el balance de calor.
+\end{itemize}
+Con $n=1$ el programa imprime las matrices elementales en forma de fracciones, que coinciden exactamente con las de B1 y B2, y los valores nodales de la Tabla~\ref{tab:malla1} (diferencias menores que $10^{-10}$). También reproduce $\phi(P_{Q4})$, $\phi(P_{T3})$, las coordenadas naturales y el balance de B4.
+
+\subsubsection*{C2. Refinamiento de la malla}
+
+Cada elemento se subdivide en $n\times n$ elementos del mismo tipo: el Q4 en $n^2$ cuadriláteros, uniformes en las coordenadas naturales $(\xi,\eta)$ del Q4 original (Figura~\ref{fig:mallas}), y el T3 en $n^2$ triángulos, uniformes en $(r,s)$ y con lados paralelos a los del T3. Ambas subdivisiones parten el lado común 2-3 en $n$ segmentos iguales, por lo que la malla es \textbf{conforme}. La malla de nivel $n$ tiene $(n+1)^2 + n(n+1)/2$ nodos y $2n^2$ elementos. Se usan $n = 1, 2, 4, \ldots, 64$, duplicando siempre, y los nodos se numeran de modo que los cinco vértices conservan los números 1 a 5 en todas las mallas.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{subfigure}{0.32\textwidth}
+    \centering
+    \begin{tikzpicture}[scale=0.62]
+      \malla{1}
+      \node[below left] at (0,0) {\scriptsize 1};
+      \node[below]      at (4,0) {\scriptsize 2};
+      \node[above]      at (4,3) {\scriptsize 3};
+      \node[left]       at (0,2) {\scriptsize 4};
+      \node[right]      at (6,1) {\scriptsize 5};
+    \end{tikzpicture}
+    \caption{$n=1$}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.32\textwidth}
+    \centering
+    \begin{tikzpicture}[scale=0.62]
+      \malla{2}
+    \end{tikzpicture}
+    \caption{$n=2$}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.32\textwidth}
+    \centering
+    \begin{tikzpicture}[scale=0.62]
+      \malla{4}
+    \end{tikzpicture}
+    \caption{$n=4$}
+  \end{subfigure}
+  \caption{Esquema de refinamiento de la malla.}
+  \label{fig:mallas}
+\end{figure}
+
+\subsubsection*{C3. Convergencia}
+
+Para cada malla se calcularon $\phi(P_{Q4})$, $\phi(P_{T3})$ y la cantidad global $I = \int_\Omega\phi\,d\Omega$ (Tabla~\ref{tab:conv_valores}). Los puntos se ubican buscando el elemento que los contiene y resolviendo el mapeo inverso (Newton-Raphson en los Q4, lineal en los T3). La integral se evalúa con Gauss $2\times2$ en los Q4 (exacta, porque $\phi|\mathbf{J}|$ es bilineal) y en forma cerrada en los T3.
+
+\begin{table}[htbp]
+\centering
+\input{tablas/conv_valores.tex}
+\caption{Valores obtenidos en cada malla.}
+\label{tab:conv_valores}
+\end{table}
+
+Se toma como referencia la malla más fina ($n=64$) y se define el error $e_n = |v_n - v_{64}|$. Como $h\propto1/n$ y se duplica $n$ en cada paso, el orden observado es
+\begin{equation}
+p = \frac{\ln(e_n/e_{2n})}{\ln 2}.
+\end{equation}
+La Tabla~\ref{tab:conv_errores} y la Figura~\ref{fig:convergencia} muestran los resultados.
+
+\begin{table}[htbp]
+\centering
+\input{tablas/conv_errores.tex}
+\caption{Error respecto de la malla más fina ($n=64$) y orden observado $p$ (calculado entre $n/2$ y $n$).}
+\label{tab:conv_errores}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.7\textwidth]{convergencia.pdf}
+\caption{Error respecto de la malla más fina en función del tamaño relativo de malla, en escala log-log.}
+\label{fig:convergencia}
+\end{figure}
+
+Para $I$ y $\phi(P_{T3})$ el orden se acerca a $p\approx2$; para $\phi(P_{Q4})$ las estimaciones oscilan entre 0.8 y 2.3, aunque la tendencia global de la Figura~\ref{fig:convergencia} también es cercana a la pendiente 2. Hay que tener en cuenta que la referencia también tiene error: si el error real fuera $E_n = Ch^2$, el error medido sería $e_{32} = E_{32}-E_{64} = \tfrac34E_{32}$ y el último orden estimado daría $\log_2 5 \approx 2.32$ en lugar de 2, lo que explica los valores algo mayores que 2 de la última fila. Una estimación que no usa la referencia es el orden de Richardson, $p = \log_2\left(|v_n-v_{n/2}|/|v_{2n}-v_n|\right)$; para $I$ da $1.76,\ 1.80,\ 1.84,\ 1.87$ al pasar de $n=4$ a $n=32$: crece lentamente hacia 2 sin alcanzarlo (ver C5).
+
+\subsubsection*{C4. Mallas y campo de la solución}
+
+La Figura~\ref{fig:mallas_oct} muestra las mallas utilizadas (la de $n=64$ es visualmente indistinguible de la de $n=32$) y la Figura~\ref{fig:campo} el campo $\phi(x,y)$ obtenido con $n=64$.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{mallas.pdf}
+\caption{Mallas utilizadas (Q4 en azul, T3 en rojo). Los puntos amarillos son $P_{Q4}$ y $P_{T3}$.}
+\label{fig:mallas_oct}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{campo.pdf}
+\caption{Campo $\phi(x,y)$ con $n=64$ e isolíneas cada una unidad.}
+\label{fig:campo}
+\end{figure}
+
+El campo respeta las condiciones de contorno: vale 20 en los vértices 1 y 5 y decrece linealmente hacia el vértice 2 ($\phi=10$) por los lados Dirichlet; las isolíneas llegan perpendiculares al lado adiabático 1-4; y sobre el lado Robin 3-5 la solución cae bruscamente desde $\phi=20$ en el vértice 5. Con $n=64$ el balance de calor se cumple con un residuo de $10^{-11}$: $26 + 36.632 = 35.572 + 8.246 + 18.814$.
+
+\subsubsection*{C5. Discusión de resultados}
+
+\paragraph{¿Por qué la malla gruesa se equivoca más en unos nodos que en otros?}
+Los nodos 1, 2 y 5 son exactos porque están prescriptos. Entre los libres, la diferencia es muy grande (Tabla~\ref{tab:gruesa}): el nodo 4 tiene un error del 1.4\,\% y el nodo 3, del 57\,\%.
+
+\begin{table}[htbp]
+\centering
+\input{tablas/gruesa_vs_fina.tex}
+\caption{Malla gruesa frente a la malla más fina.}
+\label{tab:gruesa}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.7\textwidth]{lado35.pdf}
+\caption{$\phi$ a lo largo del lado Robin, desde el vértice 5 hasta el vértice 3, para distintas mallas.}
+\label{fig:lado35}
+\end{figure}
+
+\begin{itemize}
+    \item \textbf{Nodo 3.} Pertenece al T3 (interpolación lineal, gradiente constante en todo el elemento) y al lado Robin 3-5, donde la solución varía en forma muy marcada. En el vértice 5 se impone $\phi=20$ y, al mismo tiempo, la condición de Robin exige un flujo saliente $h(\phi-\phi_\infty) = 30$. Por eso $\phi$ cae de 20 a cerca de 9 en el primer cuarto del lado y luego queda casi constante (Figura~\ref{fig:lado35}). La malla gruesa representa $\phi$ sobre ese lado con una recta entre 20 y $\phi_3$, que sobreestima $\phi$ en casi todo el lado. En consecuencia sobreestima la pérdida por convección: 35.3 frente a 18.8, un 88\,\% más (Tabla~\ref{tab:gruesa}). Para equilibrar esa pérdida, la ecuación del nodo 3 baja $\phi_3$ hasta 2.48, cuando el valor convergido es 5.83. Ya con $n=2$ el nodo 3 vale 5.73.
+    \item \textbf{Nodo 4.} Pertenece al Q4 (bilineal) y está en una zona donde la solución es suave (isolíneas casi rectas y paralelas en la Figura~\ref{fig:campo}), entre un lado adiabático y otro con flujo uniforme, lejos de las zonas de variación brusca. Allí la interpolación bilineal es adecuada y el error es chico.
+\end{itemize}
+En resumen, el error de la malla gruesa es local: es grande donde la solución tiene gradientes fuertes o muy variables (alrededor del vértice 5 y a lo largo del lado Robin) y chico donde es suave. Por la misma razón $\phi(P_{T3})$ tiene más error (6.5\,\%) que $\phi(P_{Q4})$ (1.7\,\%), y los flujos de contorno se equivocan mucho más que los valores de $\phi$.
+
+\paragraph{¿Qué se observa en el orden de convergencia y a qué puede deberse?}
+Para elementos bilineales y lineales con solución suficientemente regular ($\phi\in H^2$) se espera que $\phi$ converja como $O(h^2)$ y su gradiente como $O(h)$. Lo observado es compatible con eso, con tres matices:
+\begin{enumerate}
+    \item \textbf{Singularidad en el vértice 1.} Allí los datos de contorno son \emph{incompatibles}: la condición de Dirichlet del lado 1-2 implica $\partial\phi/\partial x = -2.5$ en el vértice, mientras que la de Neumann homogénea del lado 1-4 implica $\partial\phi/\partial x = 0$ en el mismo punto. Ninguna solución con gradiente continuo cumple ambas. Con coordenadas polares centradas en el vértice ($\theta = 0$ sobre 1-2), la solución contiene el término
+    \begin{equation}
+    \phi \approx 20 - 2.5x + \frac{5}{\pi}\,r\left(\ln r\,\sin\theta + \theta\cos\theta\right) + \ldots,
+    \end{equation}
+    que es armónico, se anula en $\theta=0$ y corrige la derivada normal en $\theta=\pi/2$. Su gradiente crece como $\frac{5}{\pi}\ln(1/r)$, así que $\phi\notin H^2$ por un factor logarítmico. Los datos numéricos lo confirman: el flujo nodal en el vértice 1 crece sin límite al refinar, con incrementos por duplicación que tienden a $\frac{5}{\pi}\ln2\approx1.10$ (Tabla~\ref{tab:vertices}: $1.52,\ 1.36,\ 1.29,\ 1.21,\ 1.16,\ 1.12$). Esta pérdida de regularidad degrada levemente la convergencia, que pasa a ser del tipo $h^2|\ln h|$. Eso coincide con los órdenes de Richardson de $I$, algo menores que 2 y que crecen muy lentamente.
+    \item \textbf{Esquinas con cambio de condición.} En una esquina de ángulo interior $\omega$, la solución tiene términos $r^\lambda$, con $\lambda = \pi/\omega$ entre condiciones del mismo tipo y $\lambda = \pi/(2\omega)$ entre Dirichlet y Neumann/Robin. La Tabla~\ref{tab:esquinas} lo resume. Fuera del vértice 1, todos los exponentes son mayores que 1: $\phi\in H^2$ y el orden 2 no se pierde, pero en los vértices 2 y 5 las derivadas segundas no son acotadas. En el vértice 5, además, la compatibilidad de los datos exige $|\nabla\phi|\approx108$; el flujo nodal llega apenas a 51 con $n=64$ y sigue creciendo (Tabla~\ref{tab:vertices}). Esta zona sólo se resuelve bien con mallas finas, lo que explica el comportamiento preasintótico de las primeras mallas (por ejemplo, $p = 3.15$ para $I$ entre $n=1$ y 2, y $p\approx1.4$ para $\phi(P_{T3})$ entre $n=1$ y 4).
+    \item \textbf{Posición del punto dentro del elemento.} El error en un punto fijo es la suma del error nodal y del error de interpolación dentro del elemento que lo contiene. Este último depende de dónde cae el punto dentro de ese elemento: es nulo en los nodos y máximo hacia el centro. $P_{T3}$ cae siempre en el baricentro de un subtriángulo (alternadamente ``hacia arriba'' e ``invertido''), por lo que su error decrece en forma regular. $P_{Q4}$, en cambio, cambia de posición relativa con cada malla: $(\xi,\eta) = (-0.25,-0.16)$, $(0.5,0.68)$, $(0,0.37)$, y desde $n=8$ queda sobre un lado del elemento, con $\eta = -0.26,\ 0.47,\ -0.05,\ 0.89$. Con $n=64$ está casi sobre un nodo, por lo que su error es especialmente bajo, mientras que con $n=32$ está a mitad de lado. Por eso el orden estimado para $\phi(P_{Q4})$ oscila tanto. Las cantidades integrales como $I$ promedian este efecto y muestran la tendencia más limpia.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{cccc}
+\toprule
+Vértice & Ángulo interior $\omega$ & Condiciones & Exponente $\lambda$ \\
+\midrule
+1 & $90^\circ$      & Dirichlet -- Neumann & $1$ (datos incompatibles: $r\ln r$) \\
+2 & $153.43^\circ$  & Dirichlet -- Dirichlet & $\pi/\omega = 1.17$ \\
+3 & $120.96^\circ$  & Neumann -- Robin & $\pi/\omega = 1.49$ \\
+4 & $104.04^\circ$  & Neumann -- Neumann & $\pi/\omega = 1.73$ \\
+5 & $71.57^\circ$   & Dirichlet -- Robin & $\pi/(2\omega) = 1.26$ \\
+\bottomrule
+\end{tabular}
+\caption{Comportamiento local $r^\lambda$ de la solución en las esquinas del dominio.}
+\label{tab:esquinas}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\input{tablas/flujo_vertices.tex}
+\caption{Módulo del flujo nodal (promedio de los elementos adyacentes) en los vértices 1 y 5.}
+\label{tab:vertices}
+\end{table}
+
+%==========================================================
+\section{Conclusiones}
+
+\begin{itemize}
+    \item La formulación débil por residuos ponderados incorpora en forma natural las condiciones de Neumann y Robin; la de Dirichlet se impone en forma esencial. La condición de Robin es la única que modifica la matriz del sistema.
+    \item En el Q4 trapezoidal el jacobiano no es constante. La cuadratura de Gauss $2\times2$ integra exactamente la matriz de reacción y el vector de fuente, pero sólo en forma aproximada la matriz de difusión, cuyo integrando es racional; el error es del orden de $10^{-3}$. Por la misma razón, el reparto uniforme de la fuente del código original no era correcto para este elemento.
+    \item El cálculo manual de la Malla 1 ($\phi_3 = 2.483110$, $\phi_4 = 10.216450$, $\phi(P_{Q4}) = 12.488504$, $\phi(P_{T3}) = 10.827703$) coincide con el programa a precisión de máquina, lo que valida ambos.
+    \item La malla gruesa sólo es aceptable donde la solución es suave: el nodo 4 tiene un error del 1.4\,\%, mientras que el nodo 3, junto a la capa de fuerte variación del lado Robin, tiene un error del 57\,\%. Los flujos de contorno tienen errores aún mayores.
+    \item Al refinar, la solución converge con un orden cercano a 2, el esperado para elementos lineales y bilineales. El orden queda levemente por debajo de 2 por la singularidad logarítmica del gradiente en el vértice 1, que se debe a datos de contorno incompatibles. Las estimaciones puntuales oscilan según la posición del punto dentro del elemento, y la última estimación respecto de la referencia se sesga hacia arriba porque la referencia también tiene error; una malla de referencia más fina ($n=128$) o el orden de Richardson atenúan este efecto.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{apunte} Cátedra de Mecánica Computacional, \emph{Base Teórica de Métodos Numéricos}, FICH-UNL, 2026.
+\bibitem{hua} C. Hua, ``An inverse transformation for quadrilateral isoparametric elements: Analysis and application'', \emph{Finite Elements in Analysis and Design}, 7(2):159--166, 1990.
+\end{thebibliography}
+
+\end{document}
