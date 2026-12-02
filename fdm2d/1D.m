@@ -1,6 +1,6 @@
 clc; close all; clear all; more off;
 
-nx = 21;                    % numero de nodos
+nx = 5;                    % numero de nodos
 L  = 1;
 x  = linspace(0, L, nx)';   % valores de x
 dx = L / (nx - 1);          % delta x
@@ -48,19 +48,19 @@ model.c = 3*ones(model.nnodes,1);
 model.G = 60*ones(model.nnodes,1);
 
 % Esquema Temporal: [0] Explícito, [1] Implícito, [X] Estacionario
-model.ts = 2;
+model.ts = 1;
 
 % Parámetros para esquemas temporales
 model.rho = 2;
 model.cp = 2;
-lambda = 40;                                            % lambda = k dt / (rho cp dx^2)
-model.dt = lambda * model.rho * model.cp * dx^2 / min(model.k);
+lambda = 2*0.5/(4*(0.25^2));                                            % lambda = k dt / (rho cp dx^2)
+model.dt = 0.5;
 model.maxit = 100000;
 model.tol = 1e-4;
 
 % Condición inicial
 % T(x,0) = 10x (1-x)^2
-model.PHI_n = 10 * xnode(:,1) .* (1 - xnode(:,1)).^2;
+model.PHI_n = 0 * xnode(:,1) .* (1 - xnode(:,1)).^2;
 
 disp('Iniciando el método numérico...');
 

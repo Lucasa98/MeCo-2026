@@ -18,9 +18,9 @@ clc; close all; clear all; more off;
 % esquina no es vecina de ningun nodo libre, asi que su valor no cambia el resto
 % de la solucion.
 
-L  = 1;
-dx = 1/6;
-dy = dx;
+L  = 2;
+dx = 1;
+dy = 0.5;
 nx = round(L/dx) + 1;       % nodos en x
 ny = round(L/dy) + 1;       % nodos en y
 x  = linspace(0, L, nx);    % valores de x
@@ -45,47 +45,48 @@ arriba = id(end, :)';       % nodos en y = 1
 izq    = id(:, 1);          % nodos en x = 0
 der    = id(:, end);        % nodos en x = 1
 
-T_izq = 100;
-T_sup = 150;
-T_esq = (T_izq + T_sup) / 2;   % esquina (0,1)
-
 % DIR [nodo, valor]
-DIR = [izq(1:end-1),  T_izq * ones(ny-1, 1);   % incluye la esquina (0,0)
-       arriba(2:end), T_sup * ones(nx-1, 1);   % incluye la esquina (1,1)
-       id(end, 1),    T_esq];
+DIR = [
+  abajo, 10 * ones(nx, 1);   % incluye la esquina (1,1)
+];
 
 % NEU [nodo, q, direccion (S, E, N, W)]
 % Borde derecho aislado: q = 0 en direccion E (2). Es lo mismo que no imponer
 % nada, se deja explicito. Sin la esquina (1,1), que es Dirichlet.
-NEU = [der(1:end-1), zeros(ny-1, 1), 2*ones(ny-1, 1)];
+NEU = [
+  arriba, zeros(nx, 1), 3*ones(nx, 1);
+  der(2:ny-1), 8*ones(ny-2, 1), 2*ones(ny-2, 1);
+];
 
 % ROB [nodo, h, T_inf, direccion (S, E, N, W)]
 % Borde inferior: h = 50, T_inf = 20, flujo en direccion S (1). Sin la esquina
 % (0,0), que es Dirichlet.
-ROB = [abajo(2:end), 50*ones(nx-1, 1), 20*ones(nx-1, 1), ones(nx-1, 1)];
+ROB = [
+  izq(2:ny-1), 2*ones(ny-2, 1), 40*ones(ny-2, 1), 4*ones(ny-2, 1);
+];
 
 disp('---------------------------------------------------------------');
 disp('Inicializando modelo de datos...');
 
 model.nnodes = size(xnode,1);
 
-model.k = 10*ones(model.nnodes,1);      % k = 10
-model.c = zeros(model.nnodes,1);        % c = 0 (sin reaccion)
-model.G = 500*ones(model.nnodes,1);     % G = 500
+model.k = ones(model.nnodes,1);      % k = 10
+model.c = 0.5*ones(model.nnodes,1);        % c = 0 (sin reaccion)
+model.G = 50*ones(model.nnodes,1);     % G = 500
 
 % Esquema Temporal: [0] Explícito, [1] Implícito, [X] Estacionario
-model.ts = 0;
+model.ts = 1;
 
 % Parámetros para esquemas temporales
 % (en explicito dt lo fija fdm2d_explicit_delta_t, no se usa model.dt)
-model.rho = 1;
+model.rho = 2;
 model.cp = 1;
 model.maxit = 10000;
-model.tol = 1e-5;
+model.tol = 1e-3;
+model.dt = 0.2;
 
 % Condición inicial
-% T(x,y,0) = 125
-model.PHI_n = 125 * ones(model.nnodes,1);
+model.PHI_n = 0 * ones(model.nnodes,1);
 % fdm2d_explicit no fuerza los nodos Dirichlet: su fila de K es la identidad, asi
 % que T^{n+1} = T^n + dt/(rho cp) (T_D - T^n) y solo se relajan hacia el valor de
 % contorno con constante de tiempo rho cp = 1, mucho mas lenta que la difusion
@@ -104,13 +105,12 @@ disp('---------------------------------------------------------------');
 disp('Iniciando el post-procesamiento...');
 
 nit = size(PHI,2) - 1;
-dt  = fdm2d_explicit_delta_t(xnode, model);   % el mismo dt que usa fdm2d_solve
-t   = (0:nit) * dt;
+t   = (0:nit) * model.dt;
 
 T  = PHI(:, end);           % estado estacionario
 Tg = reshape(T, ny, nx);    % Tg(j,i) = T(x_i, y_j)
 
-printf('dt = %g, pasos hasta tolerancia = %d\n', dt, nit);
+printf('dt = %g, pasos hasta tolerancia = %d\n', model.dt, nit);
 printf('Tiempo hasta el estado estacionario: t = %.6f\n', t(end));
 
 % Tabla de temperaturas, con y = 1 arriba como se ve la placa
@@ -122,7 +122,7 @@ end
 
 % Temperatura en puntos especificos (bilineal entre nodos, exacta sobre un nodo)
 puntos = [
-    1/2, 1/2;   % centro
+    1, 1;   % centro
     0.25, 0.25;
     1.0, 0.0;
     0.5, 0.5;
@@ -133,10 +133,10 @@ for p = 1:rows(puntos)
 end
 
 % Flujo de calor en el centro (fdm2d_flux: diferencias centradas, q = -k grad T)
-centro = find(abs(xnode(:,1) - 0.5) < 1e-12 & abs(xnode(:,2) - 0.5) < 1e-12);
+centro = find(abs(xnode(:,1) - L/2.0) < 1e-12 & abs(xnode(:,2) - L/2.0) < 1e-12);
 qx = Q(centro, end-1);
 qy = Q(centro, end);
-printf('Flujo de calor en el centro (1/2, 1/2):\n');
+printf('Flujo de calor en el centro (%.4f, %.4f):\n', L/2.0, L/2.0);
 printf('  qx = %.6f, qy = %.6f, |q| = %.6f\n', qx, qy, norm([qx, qy]));
 
 figure('Name', 'T(1/2,1/2,t)');

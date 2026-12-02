@@ -1,6 +1,6 @@
 clc; close all; clear all; more off;
 
-nx = 21;                    % numero de nodos
+nx = 3;                    % numero de nodos
 L  = 1;
 x  = linspace(0, L, nx)';   % valores de x
 dx = L / (nx - 1);          % delta x
